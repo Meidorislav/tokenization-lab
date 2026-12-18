@@ -42,27 +42,10 @@ Keep datasets outside the repository. Track the downloader, selection parameters
 
 ### 3.1. Installing MIRACL RU Demo
 
-The source files can be downloaded independently of the application. On macOS and Linux, the commands require Bash, curl, and gzip. The compressed corpus takes about 1.58 GB. Processing requires additional disk space. The commands below download only the Russian corpus and development queries and judgments to the user's home directory.
+Follow the [download and verification guide](README.md#miracl-ru-source-files) to install the Russian corpus and development queries and judgments outside the repository. The [download script](scripts/download-miracl-ru.sh) pins the following revisions for reproducibility.
 
-```bash
-set -e
-export TOKENIZATION_LAB_DATA="$HOME/.local/share/tokenization-lab"
-raw="$TOKENIZATION_LAB_DATA/miracl-ru/raw"
-mkdir -p "$raw"
-base=https://huggingface.co/datasets/miracl
-labels=5be20db9509754dadad47689368639fcec739c00
-corpus=d921ec7e349ce0d28daf30b2da9da5ee698bef0d
-for part in topics qrels; do
-  file="$part.miracl-v1.0-ru-dev.tsv"
-  curl -fL --retry 3 "$base/miracl/resolve/$labels/miracl-v1.0-ru/$part/$file" -o "$raw/$file"
-  test -s "$raw/$file"
-done
-for i in {0..19}; do
-  file="docs-$i.jsonl.gz"
-  curl -fL --retry 3 "$base/miracl-corpus/resolve/$corpus/miracl-corpus-v1.0-ru/$file" -o "$raw/$file"
-  gzip -t "$raw/$file"
-done
-```
+- Queries and judgments — `miracl/miracl@5be20db9509754dadad47689368639fcec739c00`
+- Corpus — `miracl/miracl-corpus@d921ec7e349ce0d28daf30b2da9da5ee698bef0d`
 
 The importer is scheduled for stage 4 of the [plan](PLAN.md). Once it is available, pass the `TOKENIZATION_LAB_DATA` directory to Compose, run the import, and check the Datasets screen for 100 queries, the dataset version, and a ready status. If a download fails, download the affected part again. Keep the existing dataset in place until the new import passes validation.
 
@@ -72,7 +55,11 @@ The importer is scheduled for stage 4 of the [plan](PLAN.md). Once it is availab
 
 Tokenization Lab targets Russian texts that may contain English words, software names, and identifiers. Apply the same rules to Cyrillic and Latin characters in every mode without transliteration. A change of script within a word does not create a token boundary.
 
-Normalize queries and documents to Unicode NFC, then optionally lowercase them (enabled by default). Extract runs of letters, digits, and underscores. Whitespace and other punctuation delimit runs. Treat “е” and “ё” as distinct letters. Preserve the mapping to positions in the original text.
+For both queries and documents, remove the combining acute accent (U+0301 and its canonical equivalent U+0341) attached to a Russian letter before applying NFC. Preserve other marks, including the diaeresis in “ё” and the breve in “й”, and retain Latin accents such as “é”. Apply Unicode NFC, then optionally lowercase the text (enabled by default). Extract runs of letters, digits, and underscores. Whitespace and other punctuation delimit runs. Treat “е” and “ё” as distinct letters. Preserve the mapping to positions in the original text.
+
+Token positions are zero-based Unicode code point offsets into the original input before stress removal, NFC and lowercasing. The interval `[start, end)` includes the start and excludes the end. The source slice can differ from the normalized token in both spelling and length. For example, the input `"Е\u0308ж"` yields the word `"ёж"` with span `[0, 3)`.
+
+A removed stress mark belongs to the source span of its letter, including at the end of a word or window. All three modes use the same normalized text. For `"Кари\u0301бский"`, word mode yields `"карибский"` at `[0, 10)`, character mode maps the first `"и"` to `[3, 5)`, and trigram mode includes `"ари"` at `[1, 5)` and `"риб"` at `[2, 6)`. Stress marks do not count toward token length or distinguish frequency keys.
 
 In either interface language, the input “Как настроить Git и git_config в Linux?” in word mode with lowercasing enabled yields `["как", "настроить", "git", "и", "git_config", "в", "linux"]`. In trigram mode, `Linux` yields `lin`, `inu`, and `nux`.
 
@@ -149,6 +136,23 @@ Chart quality metrics, coverage, vocabulary size, and timing. Use a numeric n-ax
 | `GET /api/v1/experiments/{id}` | Return status, progress, settings, and aggregate metrics |
 | `GET /api/v1/experiments/{id}/queries` | Return per-query results and details for a selected query |
 | `GET /api/v1/experiments/{id}/export` | Export tables as CSV and complete results as JSON |
+
+Every API token occurrence carries a normalized string `value` and integer `start` and `end` offsets as defined in [section 4.1](#41-tokens). Document the offset unit and half-open interval in OpenAPI. For `🙂Git` with lowercasing enabled, word mode returns `{"value":"git","start":1,"end":4}`. Highlighting must select `Git` in the original input.
+
+React and TypeScript must account for JavaScript string indexing in UTF-16 code units. Build a code point array once per original input and slice it for each highlight, or convert the offsets to UTF-16 before using string or DOM APIs.
+
+```ts
+interface Token {
+  value: string
+  start: number
+  end: number
+}
+
+function sourceSlices(originalText: string, tokens: readonly Token[]): string[] {
+  const codePoints = Array.from(originalText)
+  return tokens.map(({ start, end }) => codePoints.slice(start, end).join(""))
+}
+```
 
 Interactive requests accept either a dataset version reference or temporary Sandbox texts. History stores only batches run on versioned datasets. Run states are queued, running, completed, and failed. Record the cause of each failure. A rerun creates a new run linked to the original. If the required dataset version is unavailable, block the rerun and explain why.
 

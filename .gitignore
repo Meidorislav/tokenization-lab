@@ -224,3 +224,11 @@ __marimo__/
 
 # macOS
 .DS_Store
+
+# MIRACL RU source files and local dataset artifacts
+miracl-ru/
+miracl-v1.0-ru/
+miracl-corpus-v1.0-ru/
+topics.miracl-v1.0-ru-*.tsv*
+qrels.miracl-v1.0-ru-*.tsv*
+docs-*.jsonl.gz*
