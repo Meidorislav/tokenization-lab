@@ -2,14 +2,23 @@
 name = "tokenization-lab"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
-dependencies = []
+dependencies = [
+    "numpy>=2.5.5",
+    "scipy>=1.18.1",
+]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
 build-backend = "uv_build"
 
 [dependency-groups]
-dev = ["pytest", "ruff", "mypy"]
+dev = [
+    "pytest",
+    "ruff",
+    "mypy",
+    "scikit-learn>=1.10.0",
+    "scipy-stubs>=1.18.1.1",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

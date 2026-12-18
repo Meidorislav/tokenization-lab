@@ -14,7 +14,7 @@
 ## 2. Implement the computation layer
 
 - [x] Implement normalization and the three tokenizers as separate functions. Preserve original text positions and the order of repeated tokens. Test Russian text containing Git, Linux, git_config, and the mixed-script word “Gitрепозиторий” in every mode.
-- [ ] Build the vocabulary and sparse Bag of Words and TF-IDF matrices. Separate index construction from query transformation.
+- [x] Build the vocabulary and sparse Bag of Words and TF-IDF matrices. Separate index construction from query transformation.
 - [ ] Implement both similarity measures, candidate selection, sorting, and token-level score explanations. Use the same calculations for interactive search and batch experiments.
 - [ ] Write unit tests for the worked examples in section 7 of the specification. Compare weights and similarity scores with scikit-learn using identical tokens, vocabulary, and normalization settings.
 
