@@ -22,7 +22,7 @@
 
 ## 3. Build the first end-to-end search workflow
 
-- [ ] Implement the tokenization, vectorization, and search APIs. Document request, response, and error formats in OpenAPI. Enforce limits on temporary text size and the range of n.
+- [x] Implement the tokenization, vectorization, and search APIs. Document request, response, and error formats in OpenAPI. Enforce limits on temporary text size and the range of n.
 - [ ] Add a Sandbox with an editable example from the paper. Connect text input to the sliding window visualization, token frequencies, matrix view, and search results.
 - [ ] Show the formula for the selected cell, skipped tokens, vector norms, and score contributions for two documents. Preserve input when switching modes.
 - [ ] Add a browser test that switches from words to trigrams and changes the similarity measure. Use the example in section 4.1 of SPEC.md to verify that switching RU / EN preserves input, settings, and results.
@@ -33,19 +33,19 @@
 
 This stage can begin once the data format in section 3 of the specification is agreed upon.
 
-- [ ] Define the schema for documents, queries, candidates, relevance judgments, and the manifest. Implement validation and checksum verification.
-- [ ] Keep source data, the manifest, caches, and import output outside Git. Verify that the working tree stays clean after import.
-- [ ] Import files from the directory in section 3.1 of SPEC.md. Generate Parquet files for 100 queries, validate references, and record checksums. Add the exact import command, verification steps, and source usage terms to the README.
+- [x] Define the schema for documents, queries, candidates, relevance judgments, and the manifest. Implement validation and checksum verification.
+- [x] Keep source data, the manifest, caches, and import output outside Git. Verify that the working tree stays clean after import.
+- [x] Import files from the directory in section 3.1 of SPEC.md. Generate Parquet files for 100 queries, validate references, and record checksums. Add the exact import command, verification steps, and source usage terms to the README.
 - [ ] Add a view for relevance judgments. If MIRACL is missing, link to the setup guide and keep Sandbox available.
 
 **Verification.** Two imports of the same revision yield identical IDs, texts, and judgments. Missing text or a missing judgment stops the import and identifies the affected ID. A document shared by several queries counts only once toward IDF. Search works offline after setup.
 
 ## 5. Run and persist experiments
 
-- [ ] Add migrations for dataset versions, runs, configurations, and per-query results. Record exact settings, versions, and environment details.
-- [ ] Implement RR, Recall@5, coverage, aggregate metrics, and timing as specified in section 5. Verify that each query has the same candidates across configurations.
-- [ ] Add a PostgreSQL queue, a worker in Compose, atomic job claiming, progress tracking, and error logging. Define how interrupted jobs recover after a restart.
-- [ ] Implement API support for starting runs, browsing history, inspecting detailed results, rerunning via POST with the original run ID, and exporting results. Prevent silent dataset version changes on reruns.
+- [x] Add migrations for dataset versions, runs, configurations, and per-query results. Record exact settings, versions, and environment details.
+- [x] Implement RR, Recall@5, coverage, aggregate metrics, and timing as specified in section 5. Verify that each query has the same candidates across configurations.
+- [x] Add a PostgreSQL queue, a worker in Compose, atomic job claiming, progress tracking, and error logging. Define how interrupted jobs recover after a restart.
+- [x] Implement API support for starting runs, browsing history, inspecting detailed results, rerunning via POST with the original run ID, and exporting results. Prevent silent dataset version changes on reruns.
 
 **Verification.** In a two-query test, the first query has two relevant documents at ranks 2 and 6. The second has one relevant candidate and an empty result list. Mean Recall@5 and MRR both equal 0.25. Verify that two workers cannot claim the same job simultaneously and that a failure midway through a batch leaves no completed result.
 

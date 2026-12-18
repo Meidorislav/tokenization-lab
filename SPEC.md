@@ -47,7 +47,7 @@ Follow the [download and verification guide](README.md#miracl-ru-source-files) t
 - Queries and judgments — `miracl/miracl@5be20db9509754dadad47689368639fcec739c00`
 - Corpus — `miracl/miracl-corpus@d921ec7e349ce0d28daf30b2da9da5ee698bef0d`
 
-The importer is scheduled for stage 4 of the [plan](PLAN.md). Once it is available, pass the `TOKENIZATION_LAB_DATA` directory to Compose, run the import, and check the Datasets screen for 100 queries, the dataset version, and a ready status. If a download fails, download the affected part again. Keep the existing dataset in place until the new import passes validation.
+Pass the `TOKENIZATION_LAB_DATA` directory to Compose, [run the import](README.md#import-and-run-miracl-ru-demo), and check `GET /api/v1/datasets` for 100 queries, the dataset version, and a ready status. If a download fails, download the affected part again. Keep the existing dataset in place until the new import passes validation.
 
 ## 4. Calculation rules
 

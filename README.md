@@ -1,9 +1,54 @@
 # tokenization-lab
 An interactive educational platform for exploring tokenization, vector representations and information retrieval.
 
+## Run the API with Docker Compose
+
+From the repository root, start the backend, PostgreSQL and the experiment worker. Compose applies the Alembic migration before starting the API and worker. Sandbox requests work with no dataset installed. The React interface is a separate development stage.
+
+```bash
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:8000/readyz
+```
+
+Open [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI JSON](http://127.0.0.1:8000/openapi.json). The readiness endpoint returns HTTP 503 when the migrated database is unavailable. The API binds to loopback. PostgreSQL has no published host port. Use the supplied credentials only for this local setup.
+
+Optional overrides are in [.env.example](.env.example). Set them in your shell or a local `.env` file before startup. By default the API and worker read the external data directory through a read-only mount. Only the import service needs write access. PostgreSQL stores history and manifests in the named `pgdata` volume. Use `docker compose down` to stop without deleting it. Keep the volume and the dataset directory together when backing up.
+
+```bash
+docker compose run --rm --build tests
+docker compose logs -f worker
+```
+
+The test service uses temporary schemas in PostgreSQL. To run locally with uv, set `DATABASE_URL` to a SQLAlchemy `postgresql+psycopg://` URL and run `uv run alembic upgrade head` in `backend/`. Start `uv run uvicorn tokenization_lab.main:app --no-access-log` and `uv run python -m tokenization_lab.worker` in separate terminals. Set `TEST_DATABASE_URL` to a test database where the user can create schemas for integration tests.
+
+### Try the Sandbox
+
+```bash
+api=http://127.0.0.1:8000/api/v1
+curl -fsS "$api/tokenize" -H 'Content-Type: application/json' \
+  -d '{"text":"🙂Git и Кари́бский кризис"}'
+
+curl -fsS "$api/vectorize" -H 'Content-Type: application/json' -d '{
+  "source":{"documents":[{"id":"a","text":"Git Git Linux"},{"id":"b","text":"Linux"}],"query":"Git"},
+  "cell":{"document_id":"a","token":"git"},"row_limit":2,"column_limit":10
+}'
+
+curl -fsS "$api/search" -H 'Content-Type: application/json' -d '{
+  "source":{"documents":[
+    {"id":"1","text":"Для получения доступа к сервису подайте заявку"},
+    {"id":"2","text":"Сервис недоступен"}],"query":"доступ"},
+  "tokenization":{"mode":"ngrams","min_n":3},
+  "weighting":"bow","similarity":"cosine","explain_ids":["1","2"]
+}'
+```
+
+Token spans use Unicode code points in the original text, with an exclusive end. Matrix offsets are zero-based. Omit `document_id` in a cell to inspect the query. A token lookup works even outside the requested page. Optional Sandbox `judgments` are an array of objects with `document_id` and binary `relevance`. Supplying this list limits ranking to its candidates. Scores never use the labels.
+
+Temporary inputs allow 100 documents, 10,000 code points per text and 50,000 total including the query. Matrix pages allow 100 rows and 100 columns. Use `explain: false` for ranks alone. The server stores no Sandbox history and disables Uvicorn access logs in Compose. Errors expose a stable `code` and an array of `fields` for translation. A successfully processed empty search returns HTTP 200 with a reason.
+
 ## Run the backend core locally
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root. uv sets up Python 3.13 and the locked development dependencies. The current backend is a Python library. You can try it without a dataset, web server, or database.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root. uv sets up Python 3.13 and the locked development dependencies. The computation layer runs without a dataset, web server or database. PostgreSQL integration tests skip unless TEST_DATABASE_URL is set. Use the Compose test command above to run the full suite.
 
 ```bash
 cd backend
@@ -98,9 +143,9 @@ Results exclude zero scores. The `reason` field distinguishes `no_tokens`, `unkn
 
 ## MIRACL RU source files
 
-The downloader fetches the Russian development queries, relevance judgments and all 20 compressed Russian corpus shards. It uses the [revisions pinned in the specification](SPEC.md#31-installing-miracl-ru-demo). The 100-query demo subset will be built by the importer planned for [stage 4](PLAN.md#4-implement-miracl-ru-demo-setup).
+The downloader fetches the Russian development queries, relevance judgments and all 20 compressed Russian corpus shards. It uses the [revisions pinned in the specification](SPEC.md#31-installing-miracl-ru-demo). The importer selects the first 100 queries in numeric ID order with at least one positive and one negative judgment.
 
-On macOS or Linux, install Bash, curl, awk and gzip. Allow about 2 GB for the downloads and additional space for future processing. From the repository root, run the following commands.
+On macOS or Linux, install Bash, curl, awk and either sha256sum or shasum. Allow about 2 GB for the downloads and additional space for future processing. From the repository root, run the following commands.
 
 ```bash
 export TOKENIZATION_LAB_DATA="$HOME/.local/share/tokenization-lab"
@@ -109,7 +154,7 @@ bash scripts/download-miracl-ru.sh
 
 The default directory is shown above. To choose another location, set `TOKENIZATION_LAB_DATA` to an absolute path outside the repository. Export it again in new shells if using a custom path.
 
-The script checks TSV structure and runs `gzip -t` on each shard. If interrupted, rerun the same command. It skips valid files and downloads incomplete parts again. A successful run ends with `Verified MIRACL RU source files`.
+The script compares every downloaded or cached file against the [pinned SHA-256 checksums](backend/src/tokenization_lab/miracl.sha256). If interrupted, rerun the same command. It skips valid files and downloads incomplete parts again. A successful run ends with `Verified MIRACL RU source files`.
 
 To check the installation, run the following in the same shell.
 
@@ -121,6 +166,47 @@ du -sh "$raw"
 ```
 
 Expect 1,252 query rows, 13,100 judgment rows and 20 archives. Keep the archives compressed.
+
+### Import and run MIRACL RU Demo
+
+Start Compose and download the files above. Run these commands from the repository root. The shell examples below use jq to read IDs.
+
+```bash
+docker compose run --rm --build import
+api=http://127.0.0.1:8000/api/v1
+curl -fsS "$api/datasets"
+version=$(curl -fsS "$api/datasets" | jq -er '[.[] | select(.dataset_id=="miracl-ru" and .available)][0].version')
+curl -fsS "$api/datasets/miracl-ru?version=$version&collection=queries&limit=1"
+curl -fsS "$api/search" -H 'Content-Type: application/json' \
+  -d "{\"source\":{\"dataset_id\":\"miracl-ru\",\"version\":\"$version\",\"query_id\":\"0\"}}"
+```
+
+The importer verifies raw checksums, validates references and writes `manifest.json`, `documents.parquet` and `queries.parquet` under `$TOKENIZATION_LAB_DATA/miracl-ru/<version>/`. The version is the SHA-256 of the canonical JSON representation of the selected data. The manifest includes upstream revisions, checksums and IDs. Expect 100 queries, 1,039 documents and 1,041 judgments. The API requires the exact version for stored inputs. Use the same `source` object for vectorization. To tokenize a stored text, pass `text` as an object containing `dataset_id`, `version`, `collection` and `id`.
+
+The [MIRACL topics and judgments](https://huggingface.co/datasets/miracl/miracl) and [corpus](https://huggingface.co/datasets/miracl/miracl-corpus) dataset cards identify Apache-2.0 and describe the Wikipedia-derived passages. Review the upstream terms and attribution requirements before redistribution. Cite the source and pinned revisions when reporting results.
+
+### Run, inspect and reproduce a batch
+
+```bash
+run=$(curl -fsS "$api/experiments" -H 'Content-Type: application/json' \
+  -d "{\"dataset_id\":\"miracl-ru\",\"version\":\"$version\"}" | jq -er .id)
+curl -fsS "$api/experiments/$run"
+```
+
+POST returns HTTP 202. Omit `configurations` for all seven baseline settings, or supply 1–32 configurations such as `[{"mode":"ngrams","min_n":3,"weighting":"bow","similarity":"dot"}]`. Poll until `completed` or `failed`. Progress counts calculated configurations. Each worker claims a queued row with `FOR UPDATE SKIP LOCKED` and holds a PostgreSQL session lock until publication. If the connection dies, the next worker marks the orphaned run failed with `worker_interrupted`. Partial query results are never published. A retry creates a new run.
+
+```bash
+curl -fsS "$api/experiments?status=completed&limit=10"
+curl -fsS "$api/experiments/$run/queries?query_id=0"
+curl -fsS "$api/experiments/$run/export" -o "$TOKENIZATION_LAB_DATA/$run.json"
+curl -fsS "$api/experiments/$run/export?format=csv&table=metrics" -o "$TOKENIZATION_LAB_DATA/$run-metrics.csv"
+curl -fsS "$api/experiments/$run/export?format=csv&table=queries" -o "$TOKENIZATION_LAB_DATA/$run-queries.csv"
+curl -fsS "$api/experiments" -H 'Content-Type: application/json' -d "{\"rerun_of\":\"$run\"}"
+```
+
+Query pages accept `offset`, `limit`, `query_id` and a zero-based `configuration`. CSV includes unranked candidates with blank rank and score zero. JSON contains settings, execution metadata, metrics, judgments and per-query ranks. Reruns reuse the original version and settings with the currently installed code. Missing or damaged files block reruns. Execution records include the source tree digest unless `CODE_REVISION` is set. Timings can vary between runs.
+
+Results measure **reranking judged candidates**. The index covers all distinct documents in the subset. Each query ranks only its judged candidates. Do not compare these scores to full-corpus retrieval. Recall@5 has limited value for queries with five or fewer candidates.
 
 ### Try a real query
 

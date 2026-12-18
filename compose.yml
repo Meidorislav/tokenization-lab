@@ -1,0 +1,69 @@
+name: tokenization-lab
+
+x-backend: &backend
+  build:
+    context: ./backend
+    target: runtime
+  environment:
+    DATABASE_URL: postgresql+psycopg://lab:lab@db:5432/lab
+    TOKENIZATION_LAB_DATA: /data
+    CODE_REVISION: ${CODE_REVISION:-}
+  volumes:
+    - ${TOKENIZATION_LAB_DATA:-${HOME}/.local/share/tokenization-lab}:/data:ro
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: lab
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: lab
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lab -d lab"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *backend
+    depends_on:
+      db:
+        condition: service_healthy
+    command: alembic upgrade head
+  api:
+    <<: *backend
+    command: uvicorn tokenization_lab.main:app --host 0.0.0.0 --port 8000 --no-access-log
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz')"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  worker:
+    <<: *backend
+    command: python -m tokenization_lab.worker
+    restart: unless-stopped
+  tests:
+    build:
+      context: ./backend
+      target: tests
+    profiles: [tools]
+    environment:
+      TEST_DATABASE_URL: postgresql+psycopg://lab:lab@db:5432/lab
+    depends_on:
+      db:
+        condition: service_healthy
+  import:
+    <<: *backend
+    profiles: [tools]
+    volumes:
+      - ${TOKENIZATION_LAB_DATA:-${HOME}/.local/share/tokenization-lab}:/data
+    command: python -m tokenization_lab.import_miracl
+
+volumes:
+  pgdata:

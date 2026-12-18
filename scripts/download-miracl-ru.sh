@@ -7,12 +7,18 @@ base=https://huggingface.co/datasets/miracl
 labels=5be20db9509754dadad47689368639fcec739c00
 corpus=d921ec7e349ce0d28daf30b2da9da5ee698bef0d
 
+checksums="$(dirname "$0")/../backend/src/tokenization_lab/miracl.sha256"
+if command -v sha256sum >/dev/null; then
+    digest=(sha256sum)
+else
+    digest=(shasum -a 256)
+fi
+
 validate() {
-    case "$1" in
-        topics.*) awk -F '\t' 'NF < 2 {exit 1} END {if (!NR) exit 1}' "$2" ;;
-        qrels.*) awk -F '\t' 'NF != 4 {exit 1} END {if (!NR) exit 1}' "$2" ;;
-        docs-*) gzip -t "$2" ;;
-    esac
+    local expected actual
+    expected=$(awk -v name="$1" '$2 == name {print $1}' "$checksums")
+    actual=$("${digest[@]}" "$2") || return 1
+    [[ -n "$expected" && "${actual%% *}" == "$expected" ]]
 }
 
 download() {
@@ -23,7 +29,10 @@ download() {
     fi
     echo "Downloading $file"
     curl -fsSL --retry 3 "$url/$file" -o "$target.part"
-    validate "$file" "$target.part"
+    validate "$file" "$target.part" || {
+        echo "Checksum mismatch for $file" >&2
+        exit 1
+    }
     mv "$target.part" "$target"
 }
 
