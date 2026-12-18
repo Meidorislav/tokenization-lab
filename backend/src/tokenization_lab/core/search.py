@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from math import fsum, sqrt
 from typing import Literal
@@ -75,7 +75,7 @@ def _score_documents(
     rows: Iterable[int],
     weighting: Weighting,
     similarity: Similarity,
-    explain: bool,
+    explain_ids: Collection[str] | None,
 ) -> list[_ScoredDocument]:
     """Score only matching rows, sharing the query norm across candidates."""
     docs, vector = (
@@ -83,7 +83,8 @@ def _score_documents(
     )
     q = vector.data.astype(np.float64, copy=False)
     # Sum accurately so permuting equal-weight terms preserves ties.
-    q_squared = fsum(np.square(q)) if similarity == "cosine" or explain else 0.0
+    need_norm = similarity == "cosine" or explain_ids is None or bool(explain_ids)
+    q_squared = fsum(np.square(q)) if need_norm else 0.0
     scored: list[_ScoredDocument] = []
     for row in rows:
         # CSR rows have unique, sorted columns. Only shared columns contribute,
@@ -100,10 +101,12 @@ def _score_documents(
         d = docs.data[section].astype(np.float64, copy=False)
         products = q[qi] * d[di]
         dot = fsum(products)
-        d_squared = fsum(np.square(d)) if similarity == "cosine" or explain else 0.0
+        doc_id = index.document_ids[row]
+        include = explain_ids is None or doc_id in explain_ids
+        d_squared = fsum(np.square(d)) if similarity == "cosine" or include else 0.0
         divisor = sqrt(q_squared * d_squared) if similarity == "cosine" else 1.0
         explanation = None
-        if explain:
+        if include:
             terms = tuple(
                 Contribution(
                     index.terms[col],
@@ -117,7 +120,7 @@ def _score_documents(
             explanation = Explanation(dot, sqrt(q_squared), sqrt(d_squared), terms)
         # Floating-point error can put cosine just above its mathematical bound.
         score = min(1.0, dot / divisor) if similarity == "cosine" else dot
-        scored.append((index.document_ids[row], score, explanation))
+        scored.append((doc_id, score, explanation))
 
     return scored
 
@@ -140,11 +143,12 @@ def search(
     similarity: Similarity = "cosine",
     candidate_ids: Iterable[str] | None = None,
     explain: bool = True,
+    explain_ids: Collection[str] | None = None,
 ) -> SearchResult:
     """Rank unique candidates using corpus-wide IDF and one-based result positions.
 
     Omit candidate_ids to search every document. Disable explanations in batch
-    runs to skip building display data while keeping scoring identical.
+    runs or restrict them to explain_ids without changing scores or ranks.
     """
     if weighting not in ("bow", "tfidf"):
         raise ValueError(f"Unknown weighting: {weighting}")
@@ -160,7 +164,9 @@ def search(
     if not rows:
         return SearchResult((), query.coverage, query.skipped, "no_candidates")
 
-    scored = _score_documents(index, query, rows, weighting, similarity, explain)
+    scored = _score_documents(
+        index, query, rows, weighting, similarity, explain_ids if explain else ()
+    )
     hits = _rank_hits(scored)
     return SearchResult(
         hits, query.coverage, query.skipped, None if hits else "no_matches"
