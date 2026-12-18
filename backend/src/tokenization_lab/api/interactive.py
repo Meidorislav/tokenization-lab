@@ -88,8 +88,14 @@ class StoredQuery(DatasetRef):
     query_id: ID
 
 
+class DatasetQuery(DatasetRef):
+    """Temporary user query against every document of a pinned dataset."""
+
+    query: Text
+
+
 class Interactive(Model):
-    source: Sandbox | StoredQuery
+    source: Sandbox | StoredQuery | DatasetQuery
     tokenization: Tokenization = Field(default_factory=Tokenization)
     weighting: Weighting = "tfidf"
 
@@ -106,12 +112,15 @@ class Interactive(Model):
         else:
             corpus = resolve(db, source)
             texts = {d.id: d.text for d in corpus.documents}
-            selected = next(
-                (q for q in corpus.queries if q.id == source.query_id), None
-            )
-            if selected is None:
-                raise HTTPException(404, "query_not_found")
-            query, labels = selected.text, selected.labels
+            if isinstance(source, DatasetQuery):
+                query, labels = source.query, None
+            else:
+                selected = next(
+                    (q for q in corpus.queries if q.id == source.query_id), None
+                )
+                if selected is None:
+                    raise HTTPException(404, "query_not_found")
+                query, labels = selected.text, selected.labels
         try:
             index = build_index(texts, self.tokenization.tokenizer())
         except ValueError as exc:
@@ -160,6 +169,12 @@ class Cell(Coordinate):
     formula: str
 
 
+class QueryWeight(Model):
+    column: int
+    token: str
+    weight: float
+
+
 class MatrixPage(Model):
     weighting: Weighting
     total_rows: int
@@ -170,6 +185,7 @@ class MatrixPage(Model):
     terms: tuple[str, ...]
     values: list[list[float]] | list[list[int]]
     query: list[float] | list[int]
+    query_weights: list[QueryWeight]
     coverage: float | None
     skipped: tuple[Token, ...]
     cell: Cell | None
@@ -219,6 +235,10 @@ def vectorize(body: MatrixRequest, db: DB) -> MatrixPage:
         terms=index.terms[cols],
         values=docs[rows, cols].toarray().tolist(),
         query=vector[:, cols].toarray().ravel().tolist(),
+        query_weights=[
+            QueryWeight(column=int(i), token=index.terms[i], weight=float(w))
+            for i, w in zip(vector.indices, vector.data, strict=True)
+        ],
         coverage=query.coverage,
         skipped=query.skipped,
         cell=cell,
@@ -255,12 +275,12 @@ class SearchRequest(Interactive):
 class SearchResponse(Model):
     result: SearchResult
     judgments: dict[str, int] | None
-    mode: Literal["sandbox", "reranking judged candidates"]
+    mode: Literal["sandbox", "reranking judged candidates", "full dataset"]
 
 
 @router.post("/search")
 def rank(body: SearchRequest, db: DB) -> SearchResponse:
-    """Rank the full Sandbox or only judged candidates. Select up to two explanations without changing ranks."""
+    """Rank all dataset documents for custom queries, judged candidates for stored queries, or a Sandbox. Select up to two explanations without changing ranks."""
     index, text, labels = body.prepare(db)
     if body.explain_ids is not None and (
         not body.explain
@@ -280,5 +300,9 @@ def rank(body: SearchRequest, db: DB) -> SearchResponse:
     return SearchResponse(
         result=result,
         judgments=labels,
-        mode="reranking judged candidates" if labels is not None else "sandbox",
+        mode="reranking judged candidates"
+        if labels is not None
+        else "full dataset"
+        if isinstance(body.source, DatasetQuery)
+        else "sandbox",
     )

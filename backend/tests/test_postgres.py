@@ -130,6 +130,25 @@ def test_dataset_api(database, ref):
     assert c.get("/api/v1/experiments").json() == []
 
 
+def test_custom_query_uses_entire_dataset(database, ref):
+    c, _ = database
+    source = {**ref, "query": "Git Git missing"}
+    body = {"source": source, "weighting": "bow"}
+    matrix = c.post("/api/v1/vectorize", json={**body, "column_offset": 1}).json()
+    assert matrix["total_rows"] == 3 and matrix["total_columns"] == 2
+    assert matrix["query_weights"] == [{"column": 0, "token": "git", "weight": 2}]
+    assert matrix["skipped"][0]["value"] == "missing"
+    response = c.post("/api/v1/search", json={**body, "similarity": "dot"}).json()
+    assert response["mode"] == "full dataset" and response["judgments"] is None
+    assert [(h["document_id"], h["score"]) for h in response["result"]["hits"]] == [
+        ("c", 6),
+        ("a", 4),
+    ]
+    for invalid in [{**source, "query_id": "1"}, {**source, "query": "a" * 10001}]:
+        assert c.post("/api/v1/search", json={"source": invalid}).status_code == 422
+    assert c.get("/api/v1/experiments").json() == []
+
+
 def test_workers_history_exports_and_rerun(database, ref):
     c, bind = database
     path = "/api/v1/experiments"
