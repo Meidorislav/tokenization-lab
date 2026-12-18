@@ -1,14 +1,68 @@
 # tokenization-lab
 An interactive educational platform for exploring tokenization, vector representations and information retrieval.
 
-## Run the API with Docker Compose
+## Run the application with Docker Compose
 
-From the repository root, start the backend, PostgreSQL and the experiment worker. Compose applies the Alembic migration before starting the API and worker. Sandbox requests work with no dataset installed. The React interface is a separate development stage.
+Start Docker, then run these commands from the repository root. Compose migrates PostgreSQL before starting FastAPI and the worker. Nginx serves the React application and proxies the API on the same origin. The first build needs internet access to install dependencies.
 
 ```bash
 docker compose up -d --build --wait
-curl -fsS http://127.0.0.1:8000/readyz
+curl -fsS http://127.0.0.1:8080/readyz
 ```
+
+Open [Tokenization Lab](http://127.0.0.1:8080/). The app opens document search. Type a query and press Enter or select Find documents. Switch between Tokenization, Vectorization and Search without retyping. Open Datasets for the annotated collection. Datasets also offers a Custom query tab with live token previews. Select Vectorization to inspect nonzero query weights and jump to their matrix columns. Search ranks all documents in the selected version for a typed query. Open a title to read the document. Select Compare to inspect the scores of two results. For a stored MIRACL query, it ranks only judged candidates. Reloading clears the selection and preserves the interface language.
+
+With an existing installation, keep the same external data path and Compose project. Open Datasets to check the version, then select a query and open its candidates. If no version is available, follow [MIRACL RU source files](#miracl-ru-source-files) and [import the prepared subset](#import-and-run-miracl-ru-demo). Reload after importing. The app can run offline once the images and data are present.
+
+Use Experiments to submit the baseline or a custom batch. The run URL survives reloads. In History, select two configurations, filter by rank changes and click a query. Select a document ID to compare fresh explanations against saved ranks. Use the export links to obtain the original numeric values. To compare runs, select one completed row and click Compare on a second row.
+
+### Local frontend development
+
+Use Node.js 24 and npm. Start the API and worker from the repository root, then run Vite.
+
+```bash
+docker compose up -d --build --wait api worker
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the URL printed by Vite (normally http://localhost:5173). Both Vite and Nginx proxy `/api` and `/readyz`. No browser-side API URL is required.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| FRONTEND_PORT | 8080 | Compose UI port on loopback |
+| API_PORT | 8000 | Compose API port on loopback |
+| API_TARGET | http://127.0.0.1:8000 | Vite proxy target, set in the shell when changing the API port |
+| TOKENIZATION_LAB_DATA | ~/.local/share/tokenization-lab | External files shared by the API, worker and importer |
+| CODE_REVISION | source digest | Optional revision recorded for reproducibility |
+
+### Frontend checks
+
+Run these commands in `frontend/`. The E2E suite expects a running application. Use `LAB_URL` to change the default http://127.0.0.1:8080 or set `LAB_BROWSER=chrome` to use an installed Google Chrome instead of downloading Chromium. Set `LAB_SHOTS` to an output directory for screenshots.
+
+```bash
+npm ci
+npm run typecheck
+npm run lint
+npm run check
+npm test
+npm run build
+npx playwright install chromium
+npm run e2e
+```
+
+Vitest includes dictionary parity. Playwright selects the empty-installation or MIRACL scenario according to dataset availability. The two batch tests are opt-in because they create durable history entries. Run the first command with MIRACL installed and note the printed RUN_ID. Stop and start the application from the project root, then use that ID for the second test.
+
+```bash
+LAB_BATCH=1 npm run e2e -- -g 'baseline and saved'
+(cd .. && docker compose stop && docker compose up -d --wait)
+LAB_RERUN='<RUN_ID>' npm run e2e -- -g 'persisted run'
+```
+
+Replace `<RUN_ID>` with the UUID before executing the command. See [frontend implementation notes](docs/frontend.md) for API generation, caching and comparison behavior.
+
+## API and storage
 
 Open [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI JSON](http://127.0.0.1:8000/openapi.json). The readiness endpoint returns HTTP 503 when the migrated database is unavailable. The API binds to loopback. PostgreSQL has no published host port. Use the supplied credentials only for this local setup.
 
@@ -21,7 +75,11 @@ docker compose logs -f worker
 
 The test service uses temporary schemas in PostgreSQL. To run locally with uv, set `DATABASE_URL` to a SQLAlchemy `postgresql+psycopg://` URL and run `uv run alembic upgrade head` in `backend/`. Start `uv run uvicorn tokenization_lab.main:app --no-access-log` and `uv run python -m tokenization_lab.worker` in separate terminals. Set `TEST_DATABASE_URL` to a test database where the user can create schemas for integration tests.
 
-### Try the Sandbox
+### Query an imported dataset
+
+For both `/api/v1/vectorize` and `/api/v1/search`, pass `source` with `dataset_id`, `version` and either `query` (temporary text) or `query_id` (stored query). Both modes use the full document vocabulary and IDF. Temporary queries have no judgments and create no history. The matrix response includes all nonzero query coordinates in `query_weights`, independent of the visible column page.
+
+### Test temporary inputs through the API only
 
 ```bash
 api=http://127.0.0.1:8000/api/v1

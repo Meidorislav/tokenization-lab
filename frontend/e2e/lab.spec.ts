@@ -1,0 +1,301 @@
+import { expect, test, type Page } from '@playwright/test'
+import type { S } from '../src/api'
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const nav = (page: Page, name: string) =>
+  page.locator('.views').getByRole('link', { name, exact: true }).click()
+async function shot(page: Page, name: string) {
+  if (process.env.LAB_SHOTS)
+    await page.screenshot({ path: process.env.LAB_SHOTS + '/' + name + '.png', fullPage: true })
+}
+test.beforeEach(async ({ page }) => {
+  page.on('pageerror', (err) => {
+    throw err
+  })
+  page.on('console', (m) => {
+    if (m.type() === 'error') throw new Error(m.text())
+  })
+})
+test('only imported data is available on startup and direct links', async ({ page, request }) => {
+  const datasets: S['DatasetInfo'][] = await (await request.get('/api/v1/datasets')).json()
+  const available = datasets.some((d) => d.available)
+  const posts: string[] = []
+  page.on('request', (req) => {
+    if (req.method() === 'POST') posts.push(req.url())
+  })
+  await page.goto('/')
+  await expect(page).toHaveURL(/search$/)
+  for (const path of ['tokens', 'vectors', 'search']) {
+    await page.goto('/' + path)
+    if (available) {
+      await expect(page.getByLabel('Свой запрос')).toBeVisible()
+      await expect(page.locator('main')).not.toContainText('Документов в датасете')
+      await expect(page.locator('main')).not.toContainText('Выбрать готовый запрос')
+      await expect(page.locator('.search-form button')).toHaveCSS('border-radius', '0px')
+      await expect(page.locator('header svg, .query-bar svg')).toHaveCount(0)
+    } else await expect(page.getByText(/Сначала подключите датасет/)).toBeVisible()
+    await expect(page.locator('textarea,header select,.editor')).toHaveCount(0)
+    await expect(page.getByLabel('Примеры')).toHaveCount(0)
+    await expect(page.locator('body')).not.toContainText('Sandbox')
+  }
+  expect(posts).toEqual([])
+})
+test('home search opens documents and keeps the query across views', async ({ page, request }) => {
+  const datasets: S['DatasetInfo'][] = await (await request.get('/api/v1/datasets')).json()
+  test.skip(!datasets.some((d) => d.available), 'Requires MIRACL RU Demo')
+  await page.goto('/')
+  const field = page.getByLabel('Свой запрос')
+  await expect(field).toHaveValue('')
+  await field.fill('карибский кризис')
+  await button(page, 'Найти документы').click()
+  const first = page.locator('.hit').first()
+  await expect(page.locator('.ranking input[type=checkbox]')).toHaveCount(0)
+  await first.locator('summary').click()
+  await expect(first.locator('.long')).toContainText('кризис')
+  await page.setViewportSize({ width: 390, height: 850 })
+  for (const name of ['Токенизация', 'Векторизация', 'Поиск']) {
+    await nav(page, name)
+    await expect(field).toHaveValue('карибский кризис')
+    await expect(page.locator('.chips,.query-weights,.ranking').first()).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  }
+  await button(page, 'Новый запрос').click()
+  await expect(field).toHaveValue('')
+  await expect(page.locator('.ranking')).toHaveCount(0)
+})
+test('custom query preview requires an installed dataset and only tokenizes', async ({
+  page,
+  request,
+}) => {
+  const datasets: S['DatasetInfo'][] = await (await request.get('/api/v1/datasets')).json()
+  const posts: string[] = []
+  page.on('request', (req) => {
+    if (req.method() === 'POST') posts.push(new URL(req.url()).pathname)
+  })
+  await page.goto('/datasets')
+  const field = page.getByLabel('Свой запрос')
+  if (!datasets.some((d) => d.available)) {
+    await expect(page.getByText(/Сначала подключите датасет/)).toBeVisible()
+    await expect(field).toHaveCount(0)
+    return
+  }
+  await button(page, 'Свой запрос').click()
+  await expect(field).toHaveValue('')
+  await field.fill('🙂Кот и Кот')
+  await expect(page.locator('.chip code')).toHaveText(['кот', 'и', 'кот'])
+  await expect(page.locator('mark')).toHaveText('Кот')
+  await field.fill('Тест')
+  await button(page, 'N-граммы').click()
+  await expect(page.locator('.chip code')).toHaveText(['тес', 'ест'])
+  await button(page, 'EN').click()
+  await expect(page.getByLabel('Custom query')).toHaveValue('Тест')
+  await page.getByLabel('Custom query').fill('')
+  await expect(page.locator('.tokens')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByLabel('Custom query')).toHaveValue('')
+  expect([...new Set(posts)]).toEqual(['/api/v1/tokenize'])
+})
+test('custom query uses corpus weights and searches all documents', async ({ page, request }) => {
+  const datasets: S['DatasetInfo'][] = await (await request.get('/api/v1/datasets')).json()
+  test.skip(!datasets.some((d) => d.available), 'Requires MIRACL RU Demo')
+  await page.goto('/datasets')
+  const field = page.getByLabel('Свой запрос')
+  await button(page, 'Свой запрос').click()
+  await field.fill('карибский кризис')
+  await page
+    .locator('section')
+    .filter({ has: field })
+    .getByRole('button', { name: 'Показать веса' })
+    .click()
+  await expect(page.locator('.query-weights button')).toHaveText(['карибский · 1', 'кризис · 1'])
+  await expect(page.locator('.matrix')).toHaveCount(0)
+  await button(page, 'TF-IDF').click()
+  await expect(page.locator('.query-weights button code').first()).not.toHaveText('1')
+  await page.locator('.query-weights button').first().click()
+  await button(page, 'Показать в матрице').click()
+  await expect(page.locator('.matrix thead')).toContainText('карибский')
+  await expect(page.locator('.formula')).toBeVisible()
+  await nav(page, 'Поиск')
+  await expect(field).toHaveValue('карибский кризис')
+  await expect(page.locator('.ranking tbody tr').first()).toContainText('Карибский кризис')
+  await page.getByRole('button', { name: /^(Сравнить|Показать расчёт)$/ }).click()
+  await expect(page.locator('.pair .formula')).toHaveCount(2)
+  await field.fill('zzzxyynonexistent123')
+  await field.press('Enter')
+  await expect(page.getByText(/Все токены запроса вне словаря/)).toBeVisible()
+  await expect(page.locator('.ranking')).toHaveCount(0)
+  await page.goto('/search')
+  await field.fill('кризис')
+  await field.press('Enter')
+  await expect(page.locator('.ranking tbody tr').first()).toBeVisible()
+})
+test('MIRACL selection and settings survive language and navigation changes', async ({
+  page,
+  request,
+}) => {
+  const datasets: S['DatasetInfo'][] = await (await request.get('/api/v1/datasets')).json()
+  test.skip(!datasets.some((d) => d.available), 'Requires MIRACL RU Demo')
+  await page.goto('/')
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.skip')).toBeFocused()
+  await page.getByRole('link', { name: 'Датасеты' }).click()
+  const id = await page.locator('.choices code').first().innerText()
+  await button(page, 'Токенизация').click()
+  await expect(page.locator('.source')).toBeVisible()
+  await button(page, 'N-граммы').click()
+  await page.getByLabel('Минимум n').selectOption('10')
+  await expect(page.getByLabel('Максимум n')).toHaveValue('10')
+  await page.getByLabel('Минимум n').selectOption('3')
+  await page.getByLabel('Максимум n').selectOption('3')
+  await expect(page.locator('mark')).toBeVisible()
+  const token = await page.locator('mark').innerText()
+  await button(page, 'EN').click()
+  await expect(page.locator('mark')).toHaveText(token)
+  await expect(page.locator('.context')).toContainText(id)
+  await nav(page, 'Search')
+  await expect(page.locator('.views [aria-current]')).toHaveText('Search')
+  await page.locator('.options summary').click()
+  await page.getByLabel('Similarity').selectOption('dot')
+  await button(page, 'Compare').click()
+  await expect(page.locator('.pair .formula').first()).toBeVisible()
+  await button(page, 'RU').click()
+  await expect(page.getByLabel('Мера сходства')).toHaveValue('dot')
+  await expect(page.locator('.context')).toContainText(id)
+  await page.reload()
+  await expect(page.getByLabel('Свой запрос')).toHaveValue('')
+})
+test('responsive layouts', async ({ page }) => {
+  for (const path of ['tokens', 'vectors', 'search', 'experiments', 'datasets', 'history']) {
+    await page.goto('/' + path)
+    await page.locator('main section, main .notice').first().waitFor()
+    await page.waitForLoadState('networkidle')
+    for (const width of [1440, 1280, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(
+        width,
+      )
+    }
+  }
+})
+test('MIRACL candidates, long document, vocabulary and pagination', async ({ page, request }) => {
+  const datasets: S['DatasetInfo'][] = await (await request.get('/api/v1/datasets')).json()
+  test.skip(!datasets.some((d) => d.available), 'Requires MIRACL RU Demo')
+  await page.goto('/datasets')
+  await page.locator('.browse details summary').first().click()
+  await expect(page.locator('.browse details p').first()).not.toBeEmpty()
+  await page.locator('.browse details button').first().click()
+  await expect(page.locator('.source')).toBeVisible()
+  await button(page, 'N-граммы').click()
+  await page.getByLabel('Максимум n').selectOption('6')
+  await nav(page, 'Векторизация')
+  await page.getByText(/Матрица документов · 1039 × 127394/).click()
+  await expect(page.locator('.matrix tbody tr')).toHaveCount(21)
+  await button(page, 'Вперёд Столбцы').click()
+  await expect(page.locator('.pager').filter({ hasText: 'Столбцы' }).locator('input')).toHaveValue('2')
+  await page.getByLabel('Точный токен из словаря').fill('кри')
+  await button(page, 'Найти токен').click()
+  await expect(page.locator('.formula')).toBeVisible()
+  await button(page, 'Показать в матрице').click()
+  await expect(page.locator('.matrix thead')).toContainText('кри')
+  await shot(page, 'large')
+  await nav(page, 'Поиск')
+  await page.getByRole('button', { name: /^(Сравнить|Показать расчёт)$/ }).click()
+  await expect(page.locator('.pair .formula')).toHaveCount(2)
+  await expect(page.locator('textarea,header select')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Датасеты' }).click()
+  await expect(page.locator('.browse')).toBeVisible()
+})
+test('experiment setup shows options on demand', async ({ page, request }) => {
+  const datasets: S['DatasetInfo'][] = await (await request.get('/api/v1/datasets')).json()
+  test.skip(!datasets.some((d) => d.available), 'Requires MIRACL RU Demo')
+  await page.goto('/experiments')
+  await expect(button(page, 'Запустить эксперимент')).toBeEnabled()
+  await page.getByText('Что входит в сравнение').click()
+  await expect(page.locator('.batch-details li')).toHaveCount(7)
+  await button(page, 'Свой набор').click()
+  await button(page, 'Добавить конфигурацию').click()
+  await expect(page.locator('.config')).toHaveCount(3)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await button(page, 'Слова').last().click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 900 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+test('baseline and saved rank change', async ({ page }) => {
+  test.setTimeout(180000)
+  test.skip(!process.env.LAB_BATCH, 'Opt in to creating a persistent run')
+  await page.goto('/experiments')
+  await button(page, 'Свой набор').click()
+  await button(page, 'Добавить конфигурацию').click()
+  await expect(page.locator('.config')).toHaveCount(3)
+  await button(page, 'Удалить').last().click()
+  await button(page, 'Базовый набор').click()
+  await button(page, 'Запустить эксперимент').click()
+  await page.waitForURL('**/history/*')
+  console.log('RUN_ID=' + page.url().split('/').pop())
+  await page.reload()
+  await expect(page.getByText('Завершён · 7/7')).toBeVisible({ timeout: 150000 })
+  await page.locator('.analysis > summary').click()
+  await page.getByLabel('Фильтр').selectOption('changed')
+  await expect(page.locator('button.link').first()).toBeVisible()
+  await page.locator('th button.link').first().click()
+  await expect(page.locator('.live .formula')).toHaveCount(2)
+  await shot(page, 'analysis')
+  await button(page, 'Пересчитать в поиске').first().click()
+  await page.getByRole('button', { name: /^(Сравнить|Показать расчёт)$/ }).click()
+  await expect(page.locator('.pair .formula')).toHaveCount(2)
+})
+test('persisted run and exact rerun after restart', async ({ page, request }) => {
+  test.setTimeout(180000)
+  const id = process.env.LAB_RERUN
+  test.skip(!id, 'Supply the original run ID after restarting services')
+  await page.goto('/history/' + id)
+  const read = async (key: string) =>
+    (await (await request.get('/api/v1/experiments/' + key + '/export')).json()) as S['Export']
+  const original = await read(String(id))
+  expect(original.queries).toHaveLength(700)
+  await button(page, 'Запустить повторно').click()
+  await expect(page).not.toHaveURL(new RegExp(String(id)))
+  await expect(page.getByText('Завершён · 7/7')).toBeVisible({ timeout: 150000 })
+  const newId = page.url().split('/').pop()!
+  const copy = await read(newId)
+  expect(copy.run.parent_id).toBe(id)
+  expect(copy.queries).toEqual(original.queries)
+  expect(copy.run.settings).toEqual(original.run.settings)
+  for (const [i, m] of original.run.metrics.entries()) {
+    expect(copy.run.metrics[i]).toEqual({
+      ...m,
+      indexing_ms: expect.any(Number),
+      median_search_ms: expect.any(Number),
+    })
+  }
+  const csv = await (
+    await request.get('/api/v1/experiments/' + id + '/export?format=csv&table=metrics')
+  ).text()
+  for (const m of original.run.metrics) expect(csv).toContain(String(m.mrr))
+  await expect(page.locator('code[title="' + copy.run.metrics[0].mrr + '"]').first()).toBeVisible()
+  await page.goto('/history/' + id + '?compare=' + newId)
+  await expect(page.getByText('Сравнение запусков')).toBeVisible()
+  await expect(page.locator('.chart')).toHaveCount(2)
+  for (const summary of await page.locator('.timings > summary').all()) await summary.click()
+  await expect(page.locator('.chart')).toHaveCount(4)
+})
+test('a document opens with a query that actually judged it', async ({ page, request }) => {
+  const datasets: S['DatasetInfo'][] = await (await request.get('/api/v1/datasets')).json()
+  const ref = datasets.find((d) => d.available)
+  test.skip(!ref, 'Requires MIRACL RU Demo')
+  await page.goto('/datasets')
+  await button(page, 'Документы').click()
+  const document = page.locator('.choices code').first()
+  await expect(document).toContainText('#')
+  const id = await document.innerText()
+  await button(page, 'Токенизация').click()
+  await expect(page.locator('.source')).toBeVisible()
+  const queries: S['DatasetPage'] = await (
+    await request.get('/api/v1/datasets/miracl-ru?collection=queries&limit=100&version=' + ref?.version)
+  ).json()
+  const match = queries.items.find(
+    (q) => 'judgments' in q && q.judgments.some((j) => j.document_id === id),
+  )
+  expect(match).toBeDefined()
+  await expect(page.getByLabel('Свой запрос')).toHaveValue(match!.text)
+})
