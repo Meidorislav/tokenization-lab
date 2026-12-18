@@ -15,8 +15,8 @@
 
 - [x] Implement normalization and the three tokenizers as separate functions. Preserve original text positions and the order of repeated tokens. Test Russian text containing Git, Linux, git_config, and the mixed-script word “Gitрепозиторий” in every mode.
 - [x] Build the vocabulary and sparse Bag of Words and TF-IDF matrices. Separate index construction from query transformation.
-- [ ] Implement both similarity measures, candidate selection, sorting, and token-level score explanations. Use the same calculations for interactive search and batch experiments.
-- [ ] Write unit tests for the worked examples in section 7 of the specification. Compare weights and similarity scores with scikit-learn using identical tokens, vocabulary, and normalization settings.
+- [x] Implement both similarity measures, candidate selection, sorting, and token-level score explanations. Use the same calculations for interactive search and batch experiments.
+- [x] Write unit tests for the worked examples in section 7 of the specification. Compare weights and similarity scores with scikit-learn using identical tokens, vocabulary, and normalization settings.
 
 **Verification.** For every combination of three tokenization modes, two vectorization methods, and two similarity measures, the sum of token contributions matches the score within an absolute tolerance of 1e-9 on the test data. Cover “ё”, hyphens, underscores, single letters, repetitions, punctuation, unknown words, and tied scores separately.
 
