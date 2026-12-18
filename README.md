@@ -1,7 +1,7 @@
 # tokenization-lab
 An interactive educational platform for exploring tokenization, vector representations and information retrieval.
 
-## Run the tokenization core locally
+## Run the backend core locally
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root. uv sets up Python 3.13 and the locked development dependencies. The current backend is a Python library. You can try it without a dataset, web server, or database.
 
@@ -34,6 +34,32 @@ PY
 ```
 
 The first word is `git` at `[1, 4)`, and its original spelling is `Git`. Use `tokenize_ngrams(text, 3, 6)` for a range or pass `lowercase=False` to any tokenizer to preserve case.
+
+## Inspect document and query vectors
+
+From `backend/`, build one index per tokenizer configuration. Rows follow the input document IDs. Columns follow Unicode code point order. The example converts small sparse matrices to dense arrays only for display.
+
+```bash
+uv run python - <<'PY'
+from tokenization_lab.core.vectorization import build_index
+
+index = build_index({"d1": "Git Git Linux", "d2": "Linux"})
+query = index.transform_query("Git Git Python")
+
+print("Columns:", list(index.vocabulary))
+print("Rows:", index.document_ids)
+print("BoW:", index.bow.toarray())
+print("DF:", index.df)
+print("IDF:", index.idf)
+print("TF-IDF:", index.tfidf.toarray())
+print("Query:", query.tfidf.toarray())
+print("Coverage:", query.coverage, "Skipped:", query.skipped)
+PY
+```
+
+The token `git` occurs twice in one of two documents. Its weight in both `d1` and the query is `2 × (1 + ln(3/2)) ≈ 2.81093`. The two known occurrences give coverage of 2/3. The query leaves the vocabulary unchanged. Coverage is `None` for a query with no tokens and `0.0` when all tokens are unknown.
+
+The default tokenizer is `tokenize_words`. Pass `tokenizer=tokenize_characters` or `tokenizer=partial(tokenize_ngrams, min_n=3, max_n=6)` to `build_index` to change the configuration. Import tokenizers from `tokenization_lab.core.tokenization` and `partial` from `functools`. The index applies the same tokenizer and IDF to every query.
 
 ## MIRACL RU source files
 
