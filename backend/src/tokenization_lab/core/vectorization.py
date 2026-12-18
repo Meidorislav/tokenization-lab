@@ -32,6 +32,7 @@ class DocumentIndex:
 
     document_ids: tuple[str, ...]
     vocabulary: Mapping[str, int]
+    terms: tuple[str, ...]
     df: NDArray[np.int64]
     idf: NDArray[np.float64]
     bow: csr_matrix[np.int64]
@@ -100,11 +101,12 @@ def build_index(
     )
     idf = 1.0 + np.log((1 + len(rows)) / (1 + df))
     return DocumentIndex(
-        tuple(documents),
-        MappingProxyType(vocabulary),
-        df,
-        idf,
-        bow,
-        _weight(bow, idf),
-        tokenizer,
+        document_ids=tuple(documents),
+        vocabulary=MappingProxyType(vocabulary),
+        terms=tuple(vocabulary),
+        df=df,
+        idf=idf,
+        bow=bow,
+        tfidf=_weight(bow, idf),
+        tokenizer=tokenizer,
     )

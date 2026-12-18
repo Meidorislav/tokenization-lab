@@ -61,6 +61,41 @@ The token `git` occurs twice in one of two documents. Its weight in both `d1` an
 
 The default tokenizer is `tokenize_words`. Pass `tokenizer=tokenize_characters` or `tokenizer=partial(tokenize_ngrams, min_n=3, max_n=6)` to `build_index` to change the configuration. Import tokenizers from `tokenization_lab.core.tokenization` and `partial` from `functools`. The index applies the same tokenizer and IDF to every query.
 
+## Search and explain a ranking
+
+Run this example from `backend/` to compare both similarity measures on the same trigram index.
+
+```bash
+uv run python - <<'PY'
+from functools import partial
+from tokenization_lab.core.search import search
+from tokenization_lab.core.tokenization import tokenize_ngrams
+from tokenization_lab.core.vectorization import build_index
+
+docs = {
+    "1": "Для получения доступа к сервису подайте заявку",
+    "2": "Сервис недоступен",
+}
+index = build_index(docs, partial(tokenize_ngrams, min_n=3))
+for measure in ("dot", "cosine"):
+    result = search(index, "доступ", weighting="bow", similarity=measure)
+    print(measure, result.coverage, result.skipped, result.reason)
+    for hit in result.hits:
+        detail = hit.explanation
+        print(hit.rank, hit.document_id, hit.score, hit.tied)
+        print("Norms", detail.query_norm, detail.document_norm)
+        for term in detail.terms:
+            print(term.token, term.query_weight, term.document_weight,
+                  term.product, term.contribution)
+PY
+```
+
+Both documents match all four trigrams. With raw counts, both dot products equal 4 and string ID breaks the tie. Cosine ranks document 2 first because its norm is smaller. Each distinct matching token contributes once using its full weight, including repeats.
+
+The defaults are `weighting="tfidf"` and `similarity="cosine"`. Omit `candidate_ids` to search all documents. For MIRACL, pass the judged document IDs for that query as `candidate_ids` while keeping the same corpus index. An empty collection selects no documents. Relevance labels never enter scoring.
+
+Results exclude zero scores. The `reason` field distinguishes `no_tokens`, `unknown_tokens`, `no_candidates` and `no_matches`. Use `explain=False` in batch runs to skip creating explanations without changing ranks or scores.
+
 ## MIRACL RU source files
 
 The downloader fetches the Russian development queries, relevance judgments and all 20 compressed Russian corpus shards. It uses the [revisions pinned in the specification](SPEC.md#31-installing-miracl-ru-demo). The 100-query demo subset will be built by the importer planned for [stage 4](PLAN.md#4-implement-miracl-ru-demo-setup).
